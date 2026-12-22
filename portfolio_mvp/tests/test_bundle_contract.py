@@ -35,8 +35,8 @@ def _write_valid_source(root: Path) -> None:
         path.write_text(f"safe fixture for {relative}\n", encoding="utf-8")
 
 
-def test_runtime_requirement_is_one_exact_pin() -> None:
-    assert (MVP_ROOT / "requirements.txt").read_bytes() == b"gradio==6.26.0\n"
+def test_runtime_requirements_are_exactly_pinned() -> None:
+    assert (MVP_ROOT / "requirements.txt").read_bytes() == b"gradio==6.34.0\npillow==13.0.0\n"
 
 
 def test_dockerfile_is_a_small_non_root_exact_copy_runtime() -> None:
