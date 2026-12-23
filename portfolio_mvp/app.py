@@ -3,6 +3,7 @@
 from collections.abc import Awaitable, Callable
 
 from carerisk_mvp.ui import create_demo
+from starlette.middleware import Middleware
 
 Message = dict[str, object]
 Scope = dict[str, object]
@@ -12,6 +13,8 @@ ASGIApp = Callable[[Scope, Receive, Send], Awaitable[None]]
 
 _ALLOWED_EXACT_PATHS = {"/", "/theme.css"}
 _ALLOWED_PATH_PREFIXES = ("/assets/", "/static/")
+# The Hugging Face page embeds the app as "/?__theme=system".
+_THEME_QUERIES = {b"__theme=system", b"__theme=light", b"__theme=dark"}
 _LOWER_HEX_BYTES = frozenset(b"0123456789abcdef")
 
 
@@ -46,7 +49,8 @@ class PublicSurfaceGuard:
             await self._empty_response(send, status=404)
             return
         if method == "GET" and path == "/":
-            await self._serve_localized_root(scope, receive, send)
+            # Only the browser needs the theme choice, so it goes no further.
+            await self._serve_localized_root({**scope, "query_string": b""}, receive, send)
             return
         await self.app(scope, receive, send)
 
@@ -60,6 +64,8 @@ class PublicSurfaceGuard:
     def _query_allowed(path: str, query_string: object) -> bool:
         if query_string in {b"", ""}:
             return True
+        if path == "/":
+            return query_string in _THEME_QUERIES
         if path != "/theme.css" or not isinstance(query_string, bytes):
             return False
         digest = query_string.removeprefix(b"v=")
@@ -121,11 +127,15 @@ class PublicSurfaceGuard:
 
 demo = create_demo()
 
+# Gradio reads `.cls` from each entry when a request carries a cookie, so a bare
+# tuple here turns every such visit into a 500.
+APP_KWARGS = {"middleware": [Middleware(PublicSurfaceGuard)]}
+
 
 if __name__ == "__main__":
     demo.launch(
         server_name="0.0.0.0",
         server_port=7860,
         show_error=False,
-        app_kwargs={"middleware": [(PublicSurfaceGuard, (), {})]},
+        app_kwargs=APP_KWARGS,
     )

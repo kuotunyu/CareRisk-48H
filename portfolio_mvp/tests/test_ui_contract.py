@@ -7,6 +7,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 import gradio as gr
+import httpx
 from carerisk_mvp.ui import (
     SAFETY_EN,
     SAFETY_ZH,
@@ -14,7 +15,7 @@ from carerisk_mvp.ui import (
     render_explorer_html,
 )
 
-from app import PublicSurfaceGuard
+from app import APP_KWARGS, PublicSurfaceGuard
 
 EXPECTED_SAFETY_ZH = "本頁僅使用固定合成資料作研究展示；不提供個案風險、診斷、治療或照護決策。"
 EXPECTED_SAFETY_EN = "Synthetic research demonstration only — not for clinical or care decisions."
@@ -154,6 +155,23 @@ def test_public_surface_guard_rewrites_root_language() -> None:
     assert headers[b"content-length"] == str(len(body)).encode("ascii")
 
 
+def test_page_opens_embedded_and_for_a_browser_that_sends_cookies() -> None:
+    demo = create_demo()
+    _, url, _ = demo.launch(
+        server_name="127.0.0.1", prevent_thread_lock=True, quiet=True, app_kwargs=APP_KWARGS
+    )
+    try:
+        for headers in ({}, {"cookie": "a=b"}, {"cookie": "a=b", "sec-fetch-site": "cross-site"}):
+            for query in ("", "?__theme=system", "?__theme=light", "?__theme=dark"):
+                response = httpx.get(url + query, headers=headers)
+                assert response.status_code == 200
+                assert 'lang="zh-TW"' in response.text
+        blocked = httpx.get(f"{url}openapi.json", headers={"cookie": "a=b"})
+        assert blocked.status_code == 404
+    finally:
+        demo.close()
+
+
 def test_public_surface_guard_blocks_write_proxy_and_api_routes() -> None:
     for method, path, expected_status in (
         ("POST", "/", 405),
@@ -191,6 +209,19 @@ def test_public_surface_guard_allows_only_digest_versioned_theme_query() -> None
     assert messages[0]["status"] == 404
 
 
+def test_public_surface_guard_allows_only_the_three_theme_queries_on_the_page() -> None:
+    for query in (b"__theme=system", b"__theme=light", b"__theme=dark"):
+        for method in ("GET", "HEAD"):
+            called, messages = _guard_exchange(method, "/", query)
+            assert called is True
+            assert messages[0]["status"] == 200
+        assert _guard_exchange("GET", "/assets/app.js", query)[0] is False
+    for query in (b"__theme=other", b"__theme=dark&x=1", b"__theme=", b"x=1", b"__THEME=dark"):
+        called, messages = _guard_exchange("GET", "/", query)
+        assert called is False
+        assert messages[0]["status"] == 404
+
+
 def test_product_modules_import_no_capability_bearing_library() -> None:
     source_root = Path(__file__).parents[1]
     allowed_imports = {
@@ -199,6 +230,7 @@ def test_product_modules_import_no_capability_bearing_library() -> None:
         "dataclasses",
         "html",
         "gradio",
+        "starlette",
     }
     forbidden_calls = {"open", "eval", "exec", "compile", "__import__"}
 
@@ -224,3 +256,39 @@ def test_product_modules_import_no_capability_bearing_library() -> None:
             }
             & forbidden_calls
         )
+
+
+def _contrast(first: str, second: str) -> float:
+    def luminance(colour: str) -> float:
+        channels = [int(colour[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+        linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+    low, high = sorted((luminance(first), luminance(second)))
+    return (high + 0.05) / (low + 0.05)
+
+
+def _palette(selector: str) -> dict[str, str]:
+    body = render_explorer_html().split(f"\n  {selector} {{\n", 1)[1].split("}", 1)[0]
+    return dict(re.findall(r"(--[\w-]+):\s*([^;]+);", body))
+
+
+def test_text_is_readable_in_light_and_dark_mode() -> None:
+    light, dark = _palette(".cr-shell"), _palette("body.dark .cr-shell")
+
+    assert set(light) <= set(dark)
+    for palette in (light, dark):
+        for surface in (palette["--paper"], palette["--wash"]):
+            for text in ("--ink", "--muted", "--accent"):
+                assert _contrast(palette[text], surface) >= 4.5
+        assert _contrast(palette["--focus"], palette["--paper"]) >= 3
+    # Gradio colours the text inside gr.HTML itself: near white in dark mode.
+    assert _contrast("#f4f4f5", dark["--wash"]) >= 7
+    assert _contrast(dark["--checkbox-border-color"], dark["--paper"]) >= 3
+
+
+def test_colours_live_only_in_the_two_palettes() -> None:
+    styles = render_explorer_html().split("</style>", 1)[0]
+    for selector in (".cr-shell", "body.dark .cr-shell"):
+        styles = styles.replace(styles.split(f"\n  {selector} {{\n", 1)[1].split("}", 1)[0], "", 1)
+    assert not re.findall(r"(?i)#[0-9a-f]{3,8}\b|\b(?:rgb|hsl)a?\(|:\s*(?:white|black)\b", styles)

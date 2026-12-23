@@ -24,6 +24,7 @@ class StaticBlocks(gr.Blocks):
 _STYLES = """
 <style>
   :root { color-scheme: light; }
+  :root:has(body.dark) { color-scheme: dark; }
   html, body { overflow-x: hidden; }
   .cr-shell, .cr-shell * { box-sizing: border-box; }
   .cr-shell {
@@ -33,12 +34,26 @@ _STYLES = """
     --paper: #ffffff;
     --wash: #f3f6fb;
     --accent: #225c70;
+    --ring: rgba(34, 92, 112, .14);
+    --focus: #9a4d00;
     width: min(100%, 940px);
     margin: 0 auto;
     padding: clamp(18px, 4vw, 42px);
     color: var(--ink);
     background: var(--paper);
     font-family: "Aptos", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  }
+  body.dark .cr-shell {
+    --ink: #e6ebf4;
+    --muted: #aeb9cb;
+    --line: #37445a;
+    --paper: #151b26;
+    --wash: #1d2533;
+    --accent: #7fc4d8;
+    --ring: rgba(127, 196, 216, .28);
+    --focus: #f2a65a;
+    --checkbox-border-color: #8796ae;
+    --checkbox-border-color-hover: var(--accent);
   }
   .cr-kicker {
     margin: 0 0 8px;
@@ -86,9 +101,9 @@ _STYLES = """
   .cr-option:hover { border-color: var(--accent); }
   .cr-option:has(input:checked) {
     border-color: var(--accent);
-    box-shadow: 0 0 0 2px rgba(34, 92, 112, .14);
+    box-shadow: 0 0 0 2px var(--ring);
   }
-  .cr-option:has(input:focus-visible) { outline: 3px solid #9a4d00; outline-offset: 2px; }
+  .cr-option:has(input:focus-visible) { outline: 3px solid var(--focus); outline-offset: 2px; }
   .cr-option input {
     width: 22px;
     height: 22px;
@@ -96,7 +111,7 @@ _STYLES = """
     accent-color: var(--accent);
     flex: 0 0 auto;
   }
-  .cr-option input:focus-visible { outline: 3px solid #9a4d00; outline-offset: 3px; }
+  .cr-option input:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
   .cr-label { display: grid; gap: 2px; }
   .cr-label small { color: var(--muted); }
   .cr-panels { margin-top: 18px; }
