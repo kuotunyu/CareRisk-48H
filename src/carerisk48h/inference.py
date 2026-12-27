@@ -79,6 +79,31 @@ def _lightgbm_contributors(
     ]
 
 
+def _unit_interval(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (float, int, np.floating, np.integer)):
+        return None
+    return float(value) if 0 <= value <= 1 else None
+
+
+def _invalid_score(assessment: dict[str, Any], reason: str) -> SafePrediction:
+    return SafePrediction(
+        allow_probability=False,
+        requires_human_review=True,
+        message="推論分數或門檻無效，需要人工複核",
+        raw_probability=None,
+        calibrated_probability=None,
+        threshold=None,
+        above_threshold=None,
+        contributors=[],
+        guard={
+            **assessment,
+            "allow_probability": False,
+            "requires_human_review": True,
+            "reasons": [*assessment.get("reasons", []), reason],
+        },
+    )
+
+
 def predict_stay(bundle: dict[str, Any], stay: ParsedStay) -> SafePrediction:
     guard = bundle.get("guard")
     if not isinstance(guard, QualityOODGuard):
@@ -101,6 +126,23 @@ def predict_stay(bundle: dict[str, Any], stay: ParsedStay) -> SafePrediction:
             contributors=[],
             guard=assessment,
         )
+    try:
+        return _predict_checked(bundle, stay, assessment)
+    except (
+        ArithmeticError,
+        AttributeError,
+        IndexError,
+        KeyError,
+        RuntimeError,
+        TypeError,
+        ValueError,
+    ):
+        return _invalid_score(assessment, "model inference failed")
+
+
+def _predict_checked(
+    bundle: dict[str, Any], stay: ParsedStay, assessment: dict[str, Any]
+) -> SafePrediction:
     family = str(bundle.get("model_family", "logistic"))
     include_slope = family == "lightgbm"
     feature_frame = build_feature_frame([stay], include_slope=include_slope).drop(
@@ -109,15 +151,35 @@ def predict_stay(bundle: dict[str, Any], stay: ParsedStay) -> SafePrediction:
     feature_columns = list(bundle["feature_columns"])
     feature_frame = feature_frame.loc[:, feature_columns]
     models = _models(bundle)
-    probabilities = [float(model.predict_proba(feature_frame)[0, 1]) for model in models]
+    configured = bundle.get("threshold")
+    threshold = _unit_interval(configured)
+    # select_threshold_at_specificity may choose one float above 1 to exclude all.
+    if isinstance(configured, (float, np.floating)) and configured == np.nextafter(1.0, np.inf):
+        threshold = float(configured)
+    if threshold is None:
+        return _invalid_score(assessment, "invalid decision threshold")
+    if not models:
+        return _invalid_score(assessment, "empty model ensemble")
+    probabilities: list[float] = []
+    for model in models:
+        output = model.predict_proba(feature_frame)
+        if np.shape(output) != (1, 2):
+            return _invalid_score(assessment, "invalid model output shape")
+        probability = _unit_interval(output[0, 1])
+        if probability is None:
+            return _invalid_score(assessment, "invalid model probability")
+        probabilities.append(probability)
     raw_probability = float(np.mean(probabilities))
     calibrator = bundle.get("calibrator")
-    calibrated = (
-        float(calibrator.predict(np.asarray([raw_probability]))[0])
-        if calibrator is not None
-        else raw_probability
-    )
-    threshold = float(bundle.get("threshold", 0.5))
+    calibrated = raw_probability
+    if calibrator is not None:
+        scores = calibrator.predict(np.asarray([raw_probability]))
+        if np.shape(scores) != (1,):
+            return _invalid_score(assessment, "invalid calibrator output shape")
+        score = _unit_interval(scores[0])
+        if score is None:
+            return _invalid_score(assessment, "invalid calibrated probability")
+        calibrated = score
     contributors = (
         _lightgbm_contributors(models[0], feature_frame)
         if family == "lightgbm"
@@ -144,4 +206,8 @@ def prediction_cli() -> None:
     payload = json.loads(args.input.read_text(encoding="utf-8"))
     stay = validate_inference_payload(payload)
     bundle = joblib.load(args.bundle)
-    print(json.dumps(asdict(predict_stay(bundle, stay)), indent=2, ensure_ascii=False))
+    print(
+        json.dumps(
+            asdict(predict_stay(bundle, stay)), indent=2, ensure_ascii=False, allow_nan=False
+        )
+    )
