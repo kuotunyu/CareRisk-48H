@@ -39,7 +39,8 @@ General descriptors 為 Age、Gender、Height、ICUType、initial Weight。37 �
 - Missingness 同時反映病況、量測政策、臨床工作流程與資源，不能解讀為因果生理訊號。
 - 資料欄位以 Challenge schema 的 canonical unit 為前提；inference payload 沒有獨立 unit metadata，無法做完整 unit reconciliation。
 - Train-derived value-pattern screen 可攔截明顯 scale shift，但不是 physiological plausibility validator，也不能保證每個數值的臨床合理性。
-- 極端值可能是重症、單位／設備問題或資料錯誤；輸入 guard 採 abstention，不自動更正數值。
+- 極端值可能來自重症、單位或設備問題，也可能是資料錯誤。研究展示的數值偏移檢查使用各變數的個案中位數，可能漏掉單筆離群量測，也未檢查年齡、身高及體重是否符合生理範圍。系統不自動更正數值。
+- 推論時若模型機率、校準機率或決策門檻無效，系統會隱藏分數並要求人工複核。門檻選擇器可用大於 1 的下一個浮點數表示所有分數均未達標。
 - 性別欄位是資料集提供的有限編碼，不足以代表性別多樣性。
 
 ## Generalizability limits

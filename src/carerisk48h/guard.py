@@ -150,9 +150,14 @@ class QualityOODGuard:
             reasons.append("measurement count below train 1st percentile")
         if int(quality["core_vital_groups"]) < self.core_vital_groups_min:
             reasons.append("fewer than three core vital groups")
-        if score < self.ood_score_min:
+        if not np.isfinite(score):
+            reasons.append("invalid input pattern score")
+        elif score < self.ood_score_min:
             reasons.append("input pattern below train 1st-percentile OOD score")
-        if (
+        if value_shift_score is not None and not np.isfinite(value_shift_score):
+            reasons.append("invalid value pattern score")
+            value_shift_score = None
+        elif (
             value_shift_score is not None
             and value_shift_score_max is not None
             and value_shift_score > float(value_shift_score_max)
@@ -163,14 +168,14 @@ class QualityOODGuard:
             "requires_human_review": bool(reasons),
             "reasons": reasons,
             "quality": quality,
-            "ood_score": score,
+            "ood_score": score if np.isfinite(score) else None,
             "value_pattern_guard_available": value_pattern_guard_available,
             "value_shift_score": value_shift_score,
             "thresholds": {
                 "dynamic_variable_coverage_min": self.dynamic_variable_coverage_min,
                 "measurement_count_min": self.measurement_count_min,
                 "core_vital_groups_min": self.core_vital_groups_min,
-                "ood_score_min": self.ood_score_min,
+                "ood_score_min": self.ood_score_min if np.isfinite(self.ood_score_min) else None,
                 "value_shift_score_max": value_shift_score_max,
             },
         }
